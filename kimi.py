@@ -19,6 +19,11 @@ from storage import (
     last_ai_activity,
 )
 
+# Общая сессия с keep-alive: TLS-рукопожатие один раз, а не на каждый запрос
+# (~0.3–0.5 с экономии на сообщении). Токен в заголовке сессии — он не меняется.
+session = requests.Session()
+session.headers.update({'Authorization': f'Bearer {config.MOONSHOT_KEY}'})
+
 
 def _ai_rate_ok(chat_id: int) -> bool:
     """Rate limiting: не больше AI_RATE_LIMIT ИИ-запросов за AI_RATE_WINDOW секунд.
@@ -34,6 +39,33 @@ def _ai_rate_ok(chat_id: int) -> bool:
     stamps.append(now)
     ai_requests[chat_id] = stamps
     return True
+
+
+def _post_chat(payload: dict, timeout: int = 60) -> dict:
+    """POST в чат-API: сначала на быструю модель, при ошибке — на основную (k2.6).
+
+    Fallback спасает, если быстрой модели нет в аккаунте, кончилась квота
+    или она временно недоступна: бот ответит медленнее, но ответит.
+    """
+    models = []
+    if config.AI_MODEL_FAST:
+        models.append(config.AI_MODEL_FAST)
+    if config.AI_MODEL and config.AI_MODEL not in models:
+        models.append(config.AI_MODEL)
+    last_error = None
+    for model in models:
+        try:
+            response = session.post(
+                config.AI_URL,
+                json={**payload, 'model': model},
+                timeout=timeout,
+            )
+            response.raise_for_status()
+            return response.json()
+        except requests.RequestException as error:
+            last_error = error
+            logger.warning(f'ИИ-модель {model} не ответила ({error}); пробую следующую')
+    raise last_error
 
 
 def ask_ai(chat_id: int, text: str) -> str:
@@ -52,17 +84,8 @@ def ask_ai(chat_id: int, text: str) -> str:
     # (history[1:], а не history, иначе системный промпт продублируется)
     history[:] = history[:1] + history[1:][-config.AI_HISTORY_LIMIT:]
 
-    response = requests.post(
-        config.AI_URL,
-        headers={'Authorization': f'Bearer {config.MOONSHOT_KEY}'},
-        json={
-            'model': config.AI_MODEL,
-            'messages': history,
-        },
-        timeout=60,
-    )
-    response.raise_for_status()
-    answer = response.json()['choices'][0]['message']['content']
+    data = _post_chat({'messages': history})
+    answer = data['choices'][0]['message']['content']
     history.append({'role': 'assistant', 'content': answer})
     _save_history(chat_id)
     return answer
@@ -70,19 +93,12 @@ def ask_ai(chat_id: int, text: str) -> str:
 
 def ask_ai_once(prompt: str, max_tokens: int = 2048) -> str:
     """Одноразовый запрос к ИИ без истории и системного промпта."""
-    response = requests.post(
-        config.AI_URL,
-        headers={'Authorization': f'Bearer {config.MOONSHOT_KEY}'},
-        json={
-            'model': config.AI_MODEL,
-            'messages': [{'role': 'user', 'content': prompt}],
-            'max_tokens': max_tokens,
-            # temperature не трогаем: kimi-k2.6 принимает только значение 1
-        },
-        timeout=60,
-    )
-    response.raise_for_status()
-    return response.json()['choices'][0]['message']['content'].strip()
+    data = _post_chat({
+        'messages': [{'role': 'user', 'content': prompt}],
+        'max_tokens': max_tokens,
+        # temperature не трогаем: kimi-k2.6 принимает только значение 1
+    })
+    return data['choices'][0]['message']['content'].strip()
 
 
 def ask_ai_image(prompt: str, image_b64: str, mime: str = 'image/jpeg') -> str:
@@ -93,9 +109,8 @@ def ask_ai_image(prompt: str, image_b64: str, mime: str = 'image/jpeg') -> str:
     max_tokens большой не из жадности: reasoning про картинку легко съедает
     несколько тысяч токенов — с маленьким лимитом ответ выходит пустым.
     """
-    response = requests.post(
+    response = session.post(
         config.AI_URL,
-        headers={'Authorization': f'Bearer {config.MOONSHOT_KEY}'},
         json={
             'model': config.AI_MODEL,
             'messages': [

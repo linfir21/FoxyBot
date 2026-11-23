@@ -12,7 +12,10 @@ load_dotenv()
 # --- AI-чат (Kimi / Moonshot) ---
 MOONSHOT_KEY = os.getenv('MOONSHOT_API_KEY')
 AI_URL = 'https://api.moonshot.ai/v1/chat/completions'
-AI_MODEL = 'kimi-k2.6'  # поддерживает и текст, и картинки; полный список — в доках
+AI_MODEL = 'kimi-k2.6'  # основная: текст + картинки (reasoning, медленнее)
+# Быстрая модель для текста (бытовые вопросы, перевод, пересказ, факты).
+# Если недоступна/отвалилась — запрос автоматически повторится на AI_MODEL.
+AI_MODEL_FAST = os.getenv('AI_MODEL_FAST', 'kimi-k2.7-code-highspeed')
 AI_HISTORY_LIMIT = 10   # сколько сообщений помнит (история = основные затраты)
 AI_HISTORY_TTL_HOURS = float(os.getenv('AI_HISTORY_TTL_HOURS', '12'))  # авто-/forget
 

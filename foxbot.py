@@ -20,6 +20,7 @@ import time  # noqa: F401  (используется тестами через f
 
 import config
 import handlers  # noqa: F401  регистрирует все обработчики при импорте
+import kimi  # noqa: F401  сессия ИИ (тесты подменяют foxbot.kimi.session)
 
 from config import *  # noqa: F401,F403  константы для удобства и тестов
 from content import *  # noqa: F401,F403  фразы и справочники

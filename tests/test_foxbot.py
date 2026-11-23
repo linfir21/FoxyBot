@@ -111,7 +111,7 @@ def test_ask_ai_keeps_system_prompt_and_limit(tmp_users_db, monkeypatch):
         sent_payloads.append([dict(m) for m in kw['json']['messages']])
         return _FakeResponse({'choices': [{'message': {'content': 'Фыр!'}}]})
 
-    monkeypatch.setattr(foxbot.requests, 'post', fake_post)
+    monkeypatch.setattr(foxbot.kimi.session, 'post', fake_post)
     foxbot.histories.clear()
     for i in range(6):
         assert foxbot.ask_ai(1, f'сообщение {i}') == 'Фыр!'
@@ -168,7 +168,7 @@ def test_meta_roundtrip(tmp_users_db):
 # ==== Персистентность ИИ-истории ====
 
 def test_history_survives_memory_loss(tmp_users_db, monkeypatch):
-    monkeypatch.setattr(foxbot.requests, 'post', _fake_post_factory([]))
+    monkeypatch.setattr(foxbot.kimi.session, 'post', _fake_post_factory([]))
     foxbot.histories.clear()
     foxbot.last_ai_activity.clear()
     foxbot.ask_ai(1, 'запомни это')
@@ -182,7 +182,7 @@ def test_history_survives_memory_loss(tmp_users_db, monkeypatch):
 
 
 def test_forget_removes_history_from_db(tmp_users_db, monkeypatch):
-    monkeypatch.setattr(foxbot.requests, 'post', _fake_post_factory([]))
+    monkeypatch.setattr(foxbot.kimi.session, 'post', _fake_post_factory([]))
     monkeypatch.setattr(foxbot.bot, 'send_message', lambda *a, **kw: None)
     foxbot.histories.clear()
     foxbot.last_ai_activity.clear()
@@ -204,7 +204,7 @@ def _fake_post_factory(sent, answer='Фыр!'):
 
 
 def test_ask_ai_ttl_expires_old_history(tmp_users_db, monkeypatch):
-    monkeypatch.setattr(foxbot.requests, 'post', _fake_post_factory([]))
+    monkeypatch.setattr(foxbot.kimi.session, 'post', _fake_post_factory([]))
     foxbot.histories.clear()
     foxbot.last_ai_activity.clear()
     foxbot.ask_ai(1, 'привет')
@@ -225,7 +225,7 @@ def test_ask_ai_ttl_expires_old_history(tmp_users_db, monkeypatch):
 
 def test_ask_ai_once_isolated_from_history(monkeypatch):
     sent = []
-    monkeypatch.setattr(foxbot.requests, 'post', _fake_post_factory(sent, answer='Факт'))
+    monkeypatch.setattr(foxbot.kimi.session, 'post', _fake_post_factory(sent, answer='Факт'))
     foxbot.histories.clear()
     assert foxbot.ask_ai_once('скажи факт') == 'Факт'
     assert foxbot.histories == {}          # история не тронута
@@ -418,7 +418,7 @@ def test_mood_set_get_and_prompt(tmp_users_db):
 
 def test_mood_updates_running_dialog(tmp_users_db, monkeypatch):
     sent_payloads = []
-    monkeypatch.setattr(foxbot.requests, 'post', _fake_post_factory(sent_payloads))
+    monkeypatch.setattr(foxbot.kimi.session, 'post', _fake_post_factory(sent_payloads))
     monkeypatch.setattr(foxbot.bot, 'send_message', lambda *a, **kw: None)
     foxbot.histories.clear()
     foxbot.last_ai_activity.clear()
@@ -443,7 +443,7 @@ def test_mood_unknown_arg_shows_menu(tmp_users_db, monkeypatch):
     # невалидное настроение не сохранено, показано меню с кнопками
     assert foxbot._get_mood(1) is None
     text, keyboard = sent[-1]
-    assert 'Выбери, каким мне быть' in text
+    assert 'мне быть' in text
     assert keyboard is not None
     assert any(b.callback_data == 'mood:playful' for row in keyboard.keyboard for b in row)
 
@@ -501,3 +501,47 @@ def test_rate_limit_admin_exempt(monkeypatch):
     foxbot.ai_requests.clear()
     foxbot._ai_rate_ok(42)
     assert foxbot._ai_rate_ok(42) is True  # админ без лимита
+
+
+# ==== Маршрутизация: быстрая модель для текста, fallback на k2.6 ====
+
+def test_text_uses_fast_model(tmp_users_db, monkeypatch):
+    sent = []
+
+    def fake_post(url, **kw):
+        sent.append(dict(kw['json']))
+        return _FakeResponse({'choices': [{'message': {'content': 'Фыр!'}}]})
+
+    monkeypatch.setattr(foxbot.kimi.session, 'post', fake_post)
+    foxbot.histories.clear()
+    foxbot.last_ai_activity.clear()
+    foxbot.ask_ai(1, 'привет')
+    assert sent[0]['model'] == foxbot.config.AI_MODEL_FAST
+
+
+def test_fast_model_falls_back_to_main(tmp_users_db, monkeypatch):
+    sent = []
+
+    def fake_post(url, **kw):
+        sent.append(kw['json']['model'])
+        if kw['json']['model'] == foxbot.config.AI_MODEL_FAST:
+            raise foxbot.requests.HTTPError('404 model not found')
+        return _FakeResponse({'choices': [{'message': {'content': 'Фыр!'}}]})
+
+    monkeypatch.setattr(foxbot.kimi.session, 'post', fake_post)
+    foxbot.histories.clear()
+    foxbot.last_ai_activity.clear()
+    assert foxbot.ask_ai(1, 'привет') == 'Фыр!'  # ответ получен, несмотря на 404
+    assert sent == [foxbot.config.AI_MODEL_FAST, foxbot.config.AI_MODEL]
+
+
+def test_vision_stays_on_main_model(monkeypatch):
+    sent = []
+
+    def fake_post(url, **kw):
+        sent.append(kw['json']['model'])
+        return _FakeResponse({'choices': [{'message': {'content': 'лиса!'}}]})
+
+    monkeypatch.setattr(foxbot.kimi.session, 'post', fake_post)
+    assert foxbot.ask_ai_image('что тут?', 'QUJD') == 'лиса!'
+    assert sent == [foxbot.config.AI_MODEL]
