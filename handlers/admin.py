@@ -1,5 +1,4 @@
 """Админка: /stats, /updatekb, рассылка /broadcast с подтверждением, /feedback."""
-import threading
 import time
 
 import config
@@ -79,21 +78,6 @@ def update_keyboards(message):
         f'Клавиатуры обновлены: отправлено {sent}, ошибок {failed}.',
     )
     logger.info(f'/updatekb: отправлено {sent}, ошибок {failed}')
-
-
-def schedule_keyboard_push_on_startup(delay_seconds: int = 5):
-    """При старте бота сам обновляет клавиатуру всем (в фоне).
-
-    Иначе после деплоя пользователи сидят со старыми кнопками, пока админ
-    не вспомнит про /updatekb."""
-    def _push():
-        time.sleep(delay_seconds)  # дать polling'у подняться
-        try:
-            sent, failed = push_keyboard_to_all()
-            logger.info(f'Автообновление клавиатур при старте: {sent} отправлено, {failed} ошибок')
-        except Exception as error:
-            logger.error(f'Автообновление клавиатур упало: {error}')
-    threading.Thread(target=_push, daemon=True).start()
 
 
 @bot.message_handler(commands=['broadcast'])

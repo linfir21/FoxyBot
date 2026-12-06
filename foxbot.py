@@ -58,7 +58,6 @@ from handlers.admin import (  # noqa: F401
     broadcast_confirm,
     feedback,
     push_keyboard_to_all,
-    schedule_keyboard_push_on_startup,
     stats,
     update_keyboards,
 )
@@ -115,8 +114,6 @@ def main():
         logger.warning(f'Не удалось зарегистрировать меню команд: {error}')
     # Ежедневная «лиса дня» всем пользователям (DAILY_FOX_HOUR:DAILY_FOX_MINUTE)
     start_daily_fox_thread()
-    # После деплоя сам обновим клавиатуру у всех (бесшумно)
-    schedule_keyboard_push_on_startup()
     if WEBHOOK_URL:
         logger.info(f'FoxBot запущен в режиме webhook: {WEBHOOK_URL}')
         bot.run_webhooks(
