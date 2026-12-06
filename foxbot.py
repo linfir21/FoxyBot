@@ -68,13 +68,12 @@ from handlers.admin import (  # noqa: F401
 )
 from handlers.apps import send_games  # noqa: F401
 from handlers.chat import (  # noqa: F401
+    handle_fun_content,
     handle_photo,
     handle_voice,
     mood_callback,
     mood_cmd,
     say_hi,
-    summary_cmd,
-    translate_cmd,
 )
 from handlers.fox import (  # noqa: F401
     _daily_fox_loop,
@@ -111,8 +110,8 @@ def main():
         bot.set_my_commands([
             types.BotCommand('newfox', 'Прислать лисичку'),
             types.BotCommand('foxfact', 'Факт о лисах'),
-            types.BotCommand('translate', 'Перевести текст'),
-            types.BotCommand('summary', 'Короткий пересказ текста'),
+            types.BotCommand('top', 'Рейтинг игроков'),
+            types.BotCommand('hug', 'Обнять друга через меня'),
             types.BotCommand('feedback', 'Написать админу'),
             types.BotCommand('mood', 'Настроение лисёнка'),
             types.BotCommand('forget', 'Забыть наш диалог'),

@@ -1,5 +1,5 @@
-"""Живое общение: текстовые сообщения (кнопки + ИИ-чат), голосовые, фото,
-/translate, /summary, настроение /mood и доставка ответов админа на фидбек."""
+"""Живое общение: текстовые сообщения (кнопки + ИИ-чат), стикеры, голосовые,
+фото, настроение /mood и доставка ответов админа на фидбек."""
 import base64
 import os
 import shutil
@@ -14,7 +14,7 @@ from handlers.apps import send_games
 from handlers.fox import fox_fact, new_fox
 from handlers.fun import _play_number_round, send_games_menu
 from keyboards import _mood_keyboard
-from kimi import _ai_rate_ok, ask_ai, ask_ai_image, ask_ai_once
+from kimi import _ai_rate_ok, ask_ai, ask_ai_image
 from storage import (
     _apply_mood,
     _get_mood,
@@ -145,66 +145,6 @@ def handle_photo(message):
     for i in range(0, len(answer), 4096):
         bot.send_message(chat_id, answer[i:i + 4096])
 
-
-# ==== Перевод и пересказ через ИИ ====
-
-def _command_text(message, command: str) -> str:
-    """Текст после команды, а если пусто — текст сообщения-реплая."""
-    text = message.text[len(command):].strip()
-    if not text and message.reply_to_message and message.reply_to_message.text:
-        text = message.reply_to_message.text
-    return text
-
-
-def _ask_once_or_apology(chat_id: int, prompt: str, max_tokens: int = 2048):
-    "Отправляет одноразовый ИИ-запрос и отвечает результатом (или извинением)."
-    if not config.MOONSHOT_KEY:
-        bot.send_message(chat_id, 'Фыр... без API-ключа я это не умею:3')
-        return
-    bot.send_chat_action(chat_id, 'typing')
-    try:
-        result = ask_ai_once(prompt, max_tokens=max_tokens)
-    except Exception as error:
-        logger.error(f'Ошибка одноразового ИИ-запроса: {error}')
-        result = 'Фыр... я задремала. Попробуй ещё раз:3'
-    for i in range(0, len(result), 4096):
-        bot.send_message(chat_id, result[i:i + 4096])
-
-
-@bot.message_handler(commands=['translate'])
-def translate_cmd(message):
-    """Перевод: /translate текст (или ответь командой на сообщение)."""
-    text = _command_text(message, '/translate')
-    if not text:
-        bot.send_message(
-            message.chat.id,
-            'Формат: /translate текст\n(или ответь командой на сообщение)',
-        )
-        return
-    _ask_once_or_apology(
-        message.chat.id,
-        'Переведи текст: если он на русском — на английский, '
-        'если на любом другом языке — на русский. '
-        'Ответь только переводом, без пояснений.\n\n' + text,
-    )
-
-
-@bot.message_handler(commands=['summary'])
-def summary_cmd(message):
-    """Короткий пересказ: /summary текст (или ответь командой на сообщение)."""
-    text = _command_text(message, '/summary')
-    if not text:
-        bot.send_message(
-            message.chat.id,
-            'Формат: /summary текст\n(или ответь командой на длинное сообщение)',
-        )
-        return
-    _ask_once_or_apology(
-        message.chat.id,
-        'Сожми текст до 3–5 коротких тезисов на русском. '
-        'Только тезисы, без вступлений.\n\n' + text,
-        max_tokens=2048,
-    )
 
 
 # ==== Настроение лисёнка (/mood): меню с кнопками ====

@@ -533,8 +533,6 @@ def _first_text_handler(text: str) -> str | None:
 def test_commands_reach_their_handlers_not_say_hi():
     "Контракт: команды попадают в свои хендлеры, а не в say_hi (первый match)."
     assert _first_text_handler('/mood') == 'mood_cmd'
-    assert _first_text_handler('/translate привет') == 'translate_cmd'
-    assert _first_text_handler('/summary текст') == 'summary_cmd'
     assert _first_text_handler('/stats') == 'stats'
     assert _first_text_handler('/broadcast всем привет') == 'broadcast'
     assert _first_text_handler('/feedback спасибо') == 'feedback'
