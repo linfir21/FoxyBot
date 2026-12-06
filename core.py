@@ -25,6 +25,10 @@ logging.basicConfig(
     level=logging.DEBUG,
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
 )
+# urllib3/requests на DEBUG пишут каждый HTTP-запрос — это шум и съедает
+# ротацию логов впустую. Их оставляем на WARNING, наши логи — как раньше.
+logging.getLogger('urllib3').setLevel(logging.WARNING)
+logging.getLogger('requests').setLevel(logging.WARNING)
 
 # Настройка логгера с ротацией
 logger = logging.getLogger('foxbot')

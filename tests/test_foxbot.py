@@ -341,7 +341,9 @@ def game_env(tmp_users_db, monkeypatch):
 
 def test_number_game_win(game_env):
     foxbot._start_number_game(1)
-    assert foxbot.games[1] == {'game': 'number', 'number': 42, 'tries': 0}
+    assert foxbot.games[1] == {
+        'game': 'number', 'number': 42, 'tries': 0, 'name': None,
+    }
 
     foxbot.say_hi(_msg('50', chat_id=1))
     assert 'Меньше' in game_env[-1][1]
@@ -399,8 +401,77 @@ def test_truth_deck_all_facts_no_repeats():
 
 def test_truth_has_both_true_and_false():
     truths = [f['true'] for f in foxbot.TRUTH_OR_LIE]
-    assert len(foxbot.TRUTH_OR_LIE) == 5
+    assert len(foxbot.TRUTH_OR_LIE) == 20
     assert any(truths) and not all(truths)  # есть и правда, и ложь
+    # у каждого факта есть пояснение
+    assert all(f['why'] for f in foxbot.TRUTH_OR_LIE)
+
+
+# ==== Имена пользователей и персонализация ====
+
+def test_user_name_saved_and_used(tmp_users_db):
+    foxbot.save_user(111, 'Миша')
+    assert foxbot.get_user_name(111) == 'Миша'
+    foxbot.save_user(111, 'Михаил')  # имя обновляется
+    assert foxbot.get_user_name(111) == 'Михаил'
+    foxbot.save_user(222)  # без имени
+    assert foxbot.get_user_name(222) is None
+    assert foxbot.get_user_names() == {111: 'Михаил', 222: None}
+
+
+def test_daily_greetings_have_name_placeholder():
+    "Все приветствия «лисы дня» персонализируются через {name}."
+    for greeting in foxbot.DAILY_GREETINGS:
+        assert '{name}' in greeting
+        greeting.format(name='Тест')  # не падает
+
+
+# ==== Рейтинг игроков ====
+
+def test_rps_rating_recorded(tmp_users_db):
+    foxbot.record_rps_result(1, 'Миша', 'player')
+    foxbot.record_rps_result(1, 'Миша', 'player')
+    foxbot.record_rps_result(1, 'Миша', 'fox')
+    foxbot.record_rps_result(2, 'Даша', 'player')
+    top = foxbot.get_game_top()['rps']
+    assert top[0] == ('Миша', 2, 1, 0)   # победы по убыванию
+    assert top[1][0] == 'Даша'
+
+
+def test_number_rating_keeps_best(tmp_users_db):
+    foxbot.record_number_win(1, 'Миша', 7)
+    foxbot.record_number_win(1, 'Миша', 3)   # лучше — обновляет best
+    foxbot.record_number_win(1, 'Миша', 9)   # хуже — best не трогает
+    top = foxbot.get_game_top()['number']
+    assert top[0] == ('Миша', 3, 3)  # best=3, побед=3
+
+
+def test_number_win_recorded_via_round(tmp_users_db, monkeypatch):
+    monkeypatch.setattr(
+        foxbot.bot, 'send_message', lambda *a, **kw: None
+    )
+    monkeypatch.setattr(foxbot.random, 'randint', lambda a, b: 42)
+    foxbot.games.clear()
+    foxbot._start_number_game(1, name='Миша')
+    assert foxbot._play_number_round(1, '42') is True
+    top = foxbot.get_game_top()['number']
+    assert top and top[0][0] == 'Миша' and top[0][1] == 1  # за 1 попытку
+
+
+# ==== Справка и реакции ====
+
+def test_help_button_in_keyboard():
+    labels = [
+        b['text'] if isinstance(b, dict) else b.text
+        for row in foxbot.build_main_keyboard().keyboard for b in row
+    ]
+    assert '🦊 Что я умею' in labels
+    assert foxbot.HELP_TEXT.format(name='Тест')
+
+
+def test_sticker_reactions_exist():
+    assert len(foxbot.STICKER_REACTIONS) >= 5
+    assert foxbot.sticker_reaction() in foxbot.STICKER_REACTIONS
 
 
 # ==== Настроение лисёнка (/mood) ====
@@ -468,6 +539,8 @@ def test_commands_reach_their_handlers_not_say_hi():
     assert _first_text_handler('/broadcast всем привет') == 'broadcast'
     assert _first_text_handler('/feedback спасибо') == 'feedback'
     assert _first_text_handler('/stopgame') == 'stop_game'
+    assert _first_text_handler('/top') == 'game_top'
+    assert _first_text_handler('/hug') == 'send_hug'
     # обычный текст — по-прежнему say_hi
     assert _first_text_handler('привет, лиса') == 'say_hi'
 

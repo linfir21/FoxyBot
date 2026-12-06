@@ -32,6 +32,17 @@ except ImportError:
     sr = None
 
 
+# ==== Стикеры и гифки: отвечаем фырканьем (без ИИ — дёшево) ====
+
+@bot.message_handler(content_types=['sticker', 'animation'])
+def handle_fun_content(message):
+    "Реакция на стикер/гифку — случайная игривая фраза."
+    chat_id = message.chat.id
+    save_user(chat_id, message.from_user.first_name)
+    track_message(chat_id)
+    bot.send_message(chat_id, content.sticker_reaction())
+
+
 # ==== Голосовые сообщения: OGG → WAV (ffmpeg) → Google STT → ИИ ====
 
 def _transcribe_voice(message) -> str | None:
@@ -296,8 +307,18 @@ def say_hi(message):
         send_games_menu(chat_id)
         return
 
+    if text == '🦊 Что я умею':
+        bot.send_message(
+            chat_id,
+            content.HELP_TEXT.format(name=message.from_user.first_name),
+            parse_mode='HTML',
+        )
+        return
+
     # Активная игра: любой текст в «Угадай число» трактуем как попытку
-    if _play_number_round(chat_id, text):
+    if _play_number_round(
+        chat_id, text, name=getattr(message.from_user, 'first_name', None)
+    ):
         return
 
     # Всё остальное уходит в ИИ-чат

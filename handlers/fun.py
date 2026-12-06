@@ -13,7 +13,15 @@ from keyboards import (
     _truth_keyboard,
     _truth_next_keyboard,
 )
-from storage import games, save_user, track_message
+from storage import (
+    games,
+    get_game_top,
+    get_user_name,
+    record_number_win,
+    record_rps_result,
+    save_user,
+    track_message,
+)
 
 
 @bot.message_handler(content_types=['location'])
@@ -87,7 +95,7 @@ def games_callback(call):
             bot.send_message(chat_id, 'Мы сейчас ни во что не играем:3')
         return
     if action == 'number':
-        _start_number_game(chat_id)
+        _start_number_game(chat_id, name=call.from_user.first_name)
     elif action == 'rps':
         games[chat_id] = {'game': 'rps', 'wins': 0, 'losses': 0, 'draws': 0}
         bot.send_message(
@@ -115,8 +123,11 @@ def stop_game(message):
 
 # ==== Угадай число ====
 
-def _start_number_game(chat_id: int):
-    games[chat_id] = {'game': 'number', 'number': random.randint(1, 100), 'tries': 0}
+def _start_number_game(chat_id: int, name: str | None = None):
+    games[chat_id] = {
+        'game': 'number', 'number': random.randint(1, 100),
+        'tries': 0, 'name': name,
+    }
     bot.send_message(
         chat_id,
         '🎲 Я загадала число от 1 до 100. Попробуй угадать!\n'
@@ -124,7 +135,7 @@ def _start_number_game(chat_id: int):
     )
 
 
-def _play_number_round(chat_id: int, text: str) -> bool:
+def _play_number_round(chat_id: int, text: str, name: str | None = None) -> bool:
     """Ход «Угадай числа»: True — ход обработан (игра есть и это число)."""
     state = games.get(chat_id)
     if not state or state.get('game') != 'number':
@@ -143,6 +154,7 @@ def _play_number_round(chat_id: int, text: str) -> bool:
         bot.send_message(chat_id, 'Меньше! ⬇️')
     else:
         games.pop(chat_id)
+        record_number_win(chat_id, state.get('name') or name, state['tries'])
         bot.send_message(
             chat_id,
             f'🎉 Угадал за {state["tries"]} попыток! Умница моя, фыр! 🦊',
@@ -180,6 +192,8 @@ def rps_callback(call):
     else:
         state['draws'] += 1
         phrase = random.choice(content.RPS_DRAW)
+    # рейтинг: копим счёт в SQLite
+    record_rps_result(chat_id, call.from_user.first_name, result)
     bot.answer_callback_query(call.id)
     bot.send_message(
         chat_id,
@@ -191,7 +205,65 @@ def rps_callback(call):
     )
 
 
-# ==== Правда или ложь: 5 фактов про лис, не повторяются ====
+# ==== Рейтинг игроков ====
+
+@bot.message_handler(commands=['top'])
+def game_top(message):
+    """Топ игроков: «Хвостик-Мордашка-Лапка» (по победам) и
+    «Угадай число» (по лучшему числу попыток)."""
+    data = get_game_top()
+    lines = ['🏆 Топ игроков, собранный мной, лисой! 🦊\n']
+    if data['rps']:
+        lines.append('🦊 Хвостик-Мордашка-Лапка (победы):')
+        for i, (name, wins, losses, draws) in enumerate(data['rps'], 1):
+            lines.append(
+                f'{i}. {name or "Анонимный лисёнок"} — {wins} побед'
+                f' ({losses} пораж., {draws} ничьих)'
+            )
+    else:
+        lines.append('🦊 Хвостик-Мордашка-Лапка: пока никто не играл!')
+    lines.append('')
+    if data['number']:
+        lines.append('🎲 Угадай число (лучшие результаты):')
+        for i, (name, best, wins) in enumerate(data['number'], 1):
+            lines.append(
+                f'{i}. {name or "Анонимный лисёнок"} — за {best} попыток'
+                f' ({wins} побед)'
+            )
+    else:
+        lines.append('🎲 Угадай число: пока никто не играл!')
+    bot.send_message(message.chat.id, '\n'.join(lines))
+
+
+# ==== Обнимашки между людьми (/hug) ====
+
+@bot.message_handler(commands=['hug'])
+def send_hug(message):
+    """Обнять друга через бота: шлём ссылку, друг переходит —
+    и получает обнимашку от твоего имени."""
+    chat_id = message.chat.id
+    name = message.from_user.first_name
+    save_user(chat_id, name)  # запомним имя для подписи обнимашки
+    me = bot.get_me().username
+    bot.send_message(
+        chat_id,
+        f'Хочешь обнять друга? Перешли ему эту ссылку:\n\n'
+        f'https://t.me/{me}?start=hug_{chat_id}\n\n'
+        f'Когда он перейдёт, я обниму его от твоего имени 🤗🦊',
+    )
+
+
+def deliver_hug(message, sender_id: int):
+    """Друг перешёл по ссылке /hug: доставляем обнимашку."""
+    sender_name = get_user_name(sender_id) or 'твой друг'
+    bot.send_message(
+        message.chat.id,
+        f'🤗 {sender_name} отправил(а) тебе обнимашку через меня! '
+        f'Обнимаю тебя крепко-крепко от всего лисьего сердца! 🦊❤️',
+    )
+
+
+# ==== Правда или ложь: 20 фактов про лис, не повторяются ====
 
 def _send_truth_statement(chat_id: int):
     "Задаёт текущий факт из колоды."

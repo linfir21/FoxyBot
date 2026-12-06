@@ -16,6 +16,7 @@ from storage import (
     _meta_get,
     _meta_set,
     _save_history,
+    get_user_names,
     histories,
     last_ai_activity,
     load_users,
@@ -67,12 +68,25 @@ def new_fox(message):
 
 @bot.message_handler(commands=['start'])
 def wake_up(message):
-    """Обработчик команды /start — приветствие и первая лиса."""
-    chat_id = message.chat.id
-    save_user(chat_id)
-    name = message.from_user.first_name
-    keyboard = build_main_keyboard()
+    """Обработчик команды /start — приветствие и первая лиса.
 
+    Поддерживает deep-link /start hug_<chat_id>: друг перешёл по ссылке
+    обнимашки — доставляем её от имени отправителя.
+    """
+    chat_id = message.chat.id
+    name = message.from_user.first_name
+    save_user(chat_id, name)
+
+    # deep-link обнимашки: /start hug_12345
+    parts = message.text.split(maxsplit=1)
+    if len(parts) > 1 and parts[1].startswith('hug_'):
+        try:
+            from handlers.fun import deliver_hug
+            deliver_hug(message, int(parts[1][len('hug_'):]))
+        except (ValueError, Exception) as error:
+            logger.warning(f'Не удалось доставить обнимашку: {error}')
+
+    keyboard = build_main_keyboard()
     bot.send_message(
         chat_id=chat_id,
         text=f'Привет, {name}! Я твоя Лисёночек — девушка-лиса, которая обожает '
@@ -146,17 +160,22 @@ def _send_daily_fox():
     users = load_users()
     if not users:
         return
+    names = get_user_names()  # персонализация: «Доброе утро, Миша!»
     image_url = get_new_image()
-    caption = random.choice(content.DAILY_GREETINGS)
     if config.MOONSHOT_KEY:
         try:
             fact = _random_fox_fact()
-            if fact:
-                caption += f'\n\n🦊 {fact}'
         except Exception as error:
             logger.error(f'Лиса дня: не удалось получить факт: {error}')
+            fact = None
+    else:
+        fact = None
     sent, failed = 0, 0
     for user_id in users:
+        greeting = random.choice(content.DAILY_GREETINGS)
+        caption = greeting.format(name=names.get(user_id) or 'солнышко')
+        if fact:
+            caption += f'\n\n🦊 {fact}'
         try:
             if image_url:
                 bot.send_photo(user_id, image_url, caption=caption)

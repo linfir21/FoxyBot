@@ -38,6 +38,18 @@ def _users_db() -> sqlite3.Connection:
         'chat_id INTEGER PRIMARY KEY, '
         'added_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)'
     )
+    # Имя пользователя (для «лисы дня» и обнимашек) — добавлено позже
+    cols = [row[1] for row in conn.execute('PRAGMA table_info(users)')]
+    if 'name' not in cols:
+        conn.execute('ALTER TABLE users ADD COLUMN name TEXT')
+    # Счёт игроков: «Хвостик-Мордашка-Лапка» и «Угадай число»
+    conn.execute(
+        'CREATE TABLE IF NOT EXISTS game_stats ('
+        'chat_id INTEGER, game TEXT, name TEXT, '
+        'wins INTEGER DEFAULT 0, losses INTEGER DEFAULT 0, '
+        'draws INTEGER DEFAULT 0, best INTEGER, '
+        'PRIMARY KEY (chat_id, game))'
+    )
     conn.execute(
         'CREATE TABLE IF NOT EXISTS daily_stats '
         '(day TEXT PRIMARY KEY, messages INTEGER)'
@@ -93,14 +105,36 @@ def load_users() -> set:
         return {row[0] for row in conn.execute('SELECT chat_id FROM users')}
 
 
-def save_user(chat_id: int):
-    "Добавляет chat_id в список для рассылки."
+def save_user(chat_id: int, name: str | None = None):
+    "Добавляет chat_id в список для рассылки; запоминает имя, если передано."
     with _users_db() as conn:
         cursor = conn.execute(
             'INSERT OR IGNORE INTO users (chat_id) VALUES (?)', (chat_id,)
         )
         if cursor.rowcount:
             logger.info(f'Новый пользователь для рассылки: {chat_id}')
+        if name:
+            conn.execute(
+                'UPDATE users SET name = ? WHERE chat_id = ?', (name, chat_id)
+            )
+
+
+def get_user_name(chat_id: int) -> str | None:
+    "Имя пользователя (None — ещё не знаем)."
+    with _users_db() as conn:
+        row = conn.execute(
+            'SELECT name FROM users WHERE chat_id = ?', (chat_id,)
+        ).fetchone()
+    return row[0] if row else None
+
+
+def get_user_names() -> dict[int, str | None]:
+    "Все chat_id -> имя (для персонализированной «лисы дня»)."
+    with _users_db() as conn:
+        return {
+            row[0]: row[1]
+            for row in conn.execute('SELECT chat_id, name FROM users')
+        }
 
 
 def remove_user(chat_id: int):
@@ -250,6 +284,61 @@ def _system_prompt(chat_id: int) -> str:
     if mood in config.MOODS:
         return f'{config.FOX_SYSTEM_PROMPT} {config.MOODS[mood]}'
     return config.FOX_SYSTEM_PROMPT
+
+
+# ==== Рейтинг игроков ====
+
+def _upsert_game_stats(conn, chat_id: int, game: str, name: str | None):
+    "Создаёт строку статистики, если её ещё нет; обновляет имя."
+    conn.execute(
+        'INSERT OR IGNORE INTO game_stats (chat_id, game, name) VALUES (?, ?, ?)',
+        (chat_id, game, name),
+    )
+    if name:
+        conn.execute(
+            'UPDATE game_stats SET name = ? WHERE chat_id = ? AND game = ?',
+            (name, chat_id, game),
+        )
+
+
+def record_rps_result(chat_id: int, name: str | None, result: str):
+    "Счёт «Хвостик-Мордашка-Лапка»: result = 'player' | 'fox' | 'draw'."
+    column = {'player': 'wins', 'fox': 'losses', 'draw': 'draws'}[result]
+    with _users_db() as conn:
+        _upsert_game_stats(conn, chat_id, 'rps', name)
+        conn.execute(
+            f'UPDATE game_stats SET {column} = {column} + 1 '
+            'WHERE chat_id = ? AND game = ?',
+            (chat_id, 'rps'),
+        )
+
+
+def record_number_win(chat_id: int, name: str | None, tries: int):
+    "Победа в «Угадай число»: +1 победа, best = минимум попыток за всё время."
+    with _users_db() as conn:
+        _upsert_game_stats(conn, chat_id, 'number', name)
+        conn.execute(
+            'UPDATE game_stats SET wins = wins + 1, '
+            'best = CASE WHEN best IS NULL OR best > ? THEN ? ELSE best END '
+            'WHERE chat_id = ? AND game = ?',
+            (tries, tries, chat_id, 'number'),
+        )
+
+
+def get_game_top(limit: int = 10) -> dict:
+    """Топ игроков: rps — по победам, number — по лучшему числу попыток."""
+    with _users_db() as conn:
+        rps_top = conn.execute(
+            'SELECT name, wins, losses, draws FROM game_stats '
+            "WHERE game = 'rps' ORDER BY wins DESC, losses ASC LIMIT ?",
+            (limit,),
+        ).fetchall()
+        number_top = conn.execute(
+            'SELECT name, best, wins FROM game_stats '
+            "WHERE game = 'number' ORDER BY best ASC, wins DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+    return {'rps': rps_top, 'number': number_top}
 
 
 def _apply_mood(chat_id: int, mood: str | None) -> str:

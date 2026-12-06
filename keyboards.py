@@ -22,6 +22,7 @@ def build_main_keyboard() -> types.ReplyKeyboardMarkup:
         # Telegram пришлёт геопозицию пользователя — бот ответит погодой
         types.KeyboardButton('🌤 Погода', request_location=True),
         types.KeyboardButton('🎮 Игры'),
+        types.KeyboardButton('🦊 Что я умею'),
     )
     return keyboard
 
